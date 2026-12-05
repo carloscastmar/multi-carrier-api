@@ -72,22 +72,31 @@ Carrier settings live in `src/Web/appsettings.json`:
 
 ```json
 "Carriers": {
-  "Ups":   { "UseMock": true,  "ApiUrl": "https://wwwcie.ups.com",            "AccountNumber": "", "ClientId": "", "ClientSecret": "" },
-  "FedEx": { "UseMock": true,  "ApiUrl": "https://apis-sandbox.fedex.com", "AccountNumber": "", "ClientId": "", "ClientSecret": "" }
+  "Ups":   { "UseMock": true,  "ApiUrl": "https://wwwcie.ups.com" },
+  "FedEx": { "UseMock": true,  "ApiUrl": "https://apis-sandbox.fedex.com" }
 }
 ```
 
-To use a real carrier, set `UseMock` to `false` and fill in `AccountNumber` (the account that pays for the shipment), `ClientId` and `ClientSecret`. For local development, keep these in user secrets:
+To use a real carrier, set `UseMock` to `false` and provide `AccountNumber` (the account that pays for the shipment), `ClientId` and `ClientSecret` in a `.env` file at the repository root. Copy `.env.example` and fill in the values:
 
 ```bash
-dotnet user-secrets --project src/Web set "Carriers:Ups:AccountNumber" "<value>"
-dotnet user-secrets --project src/Web set "Carriers:Ups:ClientId" "<value>"
-dotnet user-secrets --project src/Web set "Carriers:Ups:ClientSecret" "<value>"
+cp .env.example .env
 ```
+
+| `.env` variable | Configuration key |
+| --- | --- |
+| `UPS_ACCOUNT_NUMBER` | `Carriers:Ups:AccountNumber` |
+| `UPS_CLIENT_ID` | `Carriers:Ups:ClientId` |
+| `UPS_CLIENT_SECRET` | `Carriers:Ups:ClientSecret` |
+| `FEDEX_ACCOUNT_NUMBER` | `Carriers:FedEx:AccountNumber` |
+| `FEDEX_API_KEY` | `Carriers:FedEx:ClientId` |
+| `FEDEX_SECRET_KEY` | `Carriers:FedEx:ClientSecret` |
+
+The AppHost reads `.env` and passes these values to the API as environment variables. `.env` is git-ignored.
 
 The URLs above are the carriers' test environments. For production, use `https://onlinetools.ups.com` for UPS and `https://apis.fedex.com` for FedEx.
 
-Do not commit carrier credentials. Provide them through user secrets locally, or through Azure Key Vault by setting `AZURE_KEY_VAULT_ENDPOINT`. For now the account and credentials are global per carrier; per-user carrier accounts are planned in [ADR 0001](docs/decisions/0001-carrier-account-credentials.md).
+Do not commit carrier credentials. Provide them through `.env` locally, or through Azure Key Vault by setting `AZURE_KEY_VAULT_ENDPOINT`. For now the account and credentials are global per carrier; per-user carrier accounts are planned in [ADR 0001](docs/decisions/0001-carrier-account-credentials.md).
 
 ## API
 

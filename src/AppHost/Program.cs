@@ -16,6 +16,7 @@ var web = builder.AddProject<Projects.Web>(Services.WebApi)
     .WaitFor(databaseServer)
     .WithExternalHttpEndpoints()
     .WithAspNetCoreEnvironment()
+    .WithCarrierCredentials(Path.Combine(builder.AppHostDirectory, "..", "..", ".env"))
     .WithUrlForEndpoint("http", url =>
     {
         url.DisplayText = "Scalar API Reference";

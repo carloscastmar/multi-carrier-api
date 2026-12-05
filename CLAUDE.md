@@ -26,7 +26,7 @@ Dependencies only flow inward:
 - Adding a carrier means: a new `CarrierType` value, a real adapter and a mock, an options entry in `CarriersOptions` and `appsettings.json`, registration in `AddCarrierAdapters`, plus tests.
 - Carrier-specific request/response shapes stay inside the adapter. Map them to `ShipmentRequest` / `CarrierShipmentResponse`; never let them reach Application or Domain.
 - An expected carrier rejection returns `CarrierShipmentResponse.Failure(...)`; it does not throw. The handler stores the shipment as `Failed` and the endpoint returns 422.
-- Never commit carrier credentials. `ClientId` / `ClientSecret` stay empty in `appsettings.json` and come from user secrets or Key Vault.
+- Never commit carrier credentials. `AccountNumber`, `ClientId` and `ClientSecret` are not in `appsettings.json` at all; they come from the git-ignored `.env` file at the repo root (read by the AppHost, see `.env.example`) or Key Vault.
 
 ## Coding Principles & Guardrails
 - **No over-engineering:** Build exactly what was asked. Don't add abstractions, configuration, docstrings or error handling nobody requested.

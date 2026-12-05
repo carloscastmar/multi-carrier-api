@@ -67,7 +67,7 @@ The AppHost defines service connections. Check `src/AppHost/appsettings.Developm
 
 ### Carrier Adapter Configuration
 
-Each carrier has a real adapter and a mock. `Carriers:<Carrier>:UseMock` in `src/Web/appsettings.json` (bound to `CarriersOptions`) picks which one is registered. Both default to `true`. The real adapters also need `AccountNumber`, `ClientId` and `ClientSecret`, which come from user secrets.
+Each carrier has a real adapter and a mock. `Carriers:<Carrier>:UseMock` in `src/Web/appsettings.json` (bound to `CarriersOptions`) picks which one is registered. Both default to `true`. The real adapters also need `AccountNumber`, `ClientId` and `ClientSecret`, which come from the git-ignored `.env` file at the repository root (see `.env.example`); the AppHost passes them to the API.
 
 ## Code Scaffolding
 
