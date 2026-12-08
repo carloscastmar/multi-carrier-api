@@ -4,7 +4,7 @@
 
 A .NET 10 Web API that creates shipments through a single endpoint across multiple carriers (UPS and FedEx) and stores each shipment with its tracking number and label. Callers send one carrier-neutral request; carrier adapters translate it to each carrier's own API.
 
-> **Status:** Real UPS and FedEx adapters exist, but they have only been tested against fake HTTP responses, not yet against the carriers' test environments. Both carriers run on mock adapters by default (`Carriers:<Carrier>:UseMock` is `true`), so the project works without any carrier account.
+> **Status:** The real FedEx adapter has been tested against the FedEx sandbox. The real UPS adapter has only been tested against fake HTTP responses, not yet against the UPS test environment. Both carriers run on mock adapters by default (`Carriers:<Carrier>:UseMock` is `true`), so the project works without any carrier account.
 
 ## Tech Stack
 
@@ -42,8 +42,8 @@ The real adapters (`Infrastructure/Carriers/Ups/`, `Infrastructure/Carriers/FedE
 
 - They get an OAuth client-credentials token and cache it until it is about to expire.
 - They request ZPL labels and return them as `LabelFormat.Zpl`.
-- They map `serviceLevel` to the carrier's service code. Names such as `Ground`, `Next Day Air` or `Priority Overnight` work, and so do raw carrier codes. If `serviceLevel` is empty, UPS uses Ground (`03`) and FedEx uses `FEDEX_GROUND`. An unknown value is a rejected shipment (422).
-- A carrier rejection (HTTP 400 or 422) becomes a failed shipment instead of an exception.
+- They map `serviceLevel` to the carrier's service code. Names such as `Ground`, `Next Day Air` or `Priority Overnight` work, and so do raw carrier codes. If `serviceLevel` is empty, UPS uses Ground (`03`) and FedEx uses `FEDEX_GROUND`. An unknown value is a rejected shipment (422). Some FedEx sandbox accounts are not allowed to ship Ground and get `GROUND.SHIPPING.NOTAUTHORIZED`; use an Express service such as `Priority Overnight` instead.
+- If the carrier answers with an error status and its body lists errors, the shipment fails with those errors (codes and messages as the carrier sent them) instead of throwing. For FedEx, the field details in `parameterList` are added to the message.
 - Only the first package's label and tracking number are returned for multi-package shipments.
 
 ## Getting Started
@@ -162,7 +162,7 @@ Responses:
 
 - **201 Created**: the carrier accepted the shipment. The body holds the shipment ID, tracking number, label data and carrier reference.
 - **400 Bad Request**: the request failed validation.
-- **422 Unprocessable Entity**: the carrier rejected the shipment. It is stored with status `Failed` and the body explains why.
+- **422 Unprocessable Entity**: the carrier rejected the shipment. It is stored with status `Failed` and `errors` holds the carrier's own error codes and messages. If the carrier could not be reached or its response held no readable errors, `errors` holds a single `carrier_request_failed` entry.
 
 Users can only read the shipments they created. Administrators can read all shipments.
 
