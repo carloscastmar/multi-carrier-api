@@ -14,8 +14,13 @@ When a carrier rejects a shipment, the user gets the carrier's error codes and m
 - **Return only**: the response holds an explanation and a suggested request with the same shape as the `POST /api/Shipments` body. Nothing is resubmitted automatically; the user decides whether to send it.
 
 ## Consequences
-- Shipment data (names, addresses, phone numbers) is sent to the configured LLM provider.
+- Some shipment data (city, state, postal code, country, service level, package sizes and scrubbed carrier errors) is sent to the configured LLM provider. Names, street lines, phone numbers and package descriptions are not.
 - Adding a carrier also means adding its documentation to `carrier_docs/`.
 - The suggestion may be wrong; it must be validated against the create-shipment schema and is never sent without the user.
 - Automatic retry stays out of scope until the idempotency question ([ADR 0002](0002-use-of-idempotency-key.md)) is settled.
 - CI must also run the Python tests.
+
+## Implementation notes
+- OpenAI is the first `LlmClient` implementation.
+- The model returns a list of field changes, not a whole request; the service applies them to the original request after checking them. Personal fields are tokenised before the prompt is built and may only be set to `<FILL_IN>`.
+- `suggestedRequest` is `null` when changing the request cannot fix the failure.

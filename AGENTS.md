@@ -4,7 +4,7 @@
 
 Clean Architecture .NET solution (v10.8.0) using Aspire for distributed development. Core domain: multi-carrier shipping integration (FedEx, UPS).
 
-A Python AI diagnostics service (`src/ShipmentDiagnostics`) is planned: it explains why a carrier rejected a shipment and suggests a corrected request. See [AI Diagnostics Service (Python)](#ai-diagnostics-service-python) and [ADR 0003](docs/decisions/0003-ai-failure-diagnostics.md).
+A Python AI diagnostics service (`src/ShipmentDiagnostics`) is being built: it explains why a carrier rejected a shipment and suggests a corrected request. See [AI Diagnostics Service (Python)](#ai-diagnostics-service-python) and [ADR 0003](docs/decisions/0003-ai-failure-diagnostics.md).
 
 ## Build & Run
 
@@ -52,7 +52,7 @@ Web / AppHost → Infrastructure → Application → Domain
 | `src/Web` | ASP.NET Core Minimal API endpoints, authentication, OpenAPI | `Program.cs`, `Endpoints/` (`IEndpointGroup`) |
 | `src/AppHost` | Aspire orchestration, service composition | `appsettings.*.json` |
 | `src/ServiceDefaults` | Shared service defaults (logging, health, etc.) | - |
-| `src/ShipmentDiagnostics` | *Planned.* Python (FastAPI) AI service for failed shipments | `carrier_docs/<carrier>/`, `LlmClient` |
+| `src/ShipmentDiagnostics` | Python (FastAPI) AI service for failed shipments; not yet called by the API | `src/shipment_diagnostics/`, `carrier_docs/<carrier>/`, `evals/` |
 
 ## Key Dependencies
 
@@ -72,11 +72,11 @@ Each carrier has a real adapter and a mock. `Carriers:<Carrier>:UseMock` in `src
 
 ### LLM Configuration
 
-The planned diagnostics service reads `LLM_PROVIDER`, `LLM_MODEL` and `LLM_API_KEY` from the same `.env` file; the AppHost passes them to the Python service. Never commit the key.
+The diagnostics service reads `LLM_PROVIDER` (`openai`), `LLM_MODEL` and `LLM_API_KEY` from the environment and fails at startup if one is missing. They live in the same `.env` file; once the AppHost runs the service it will pass them on. Never commit the key.
 
 ## AI Diagnostics Service (Python)
 
-*Planned, not built yet.* Design: [ADR 0003](docs/decisions/0003-ai-failure-diagnostics.md).
+*In progress.* The Python service is built (`POST /diagnoses`, `GET /health`); the .NET endpoint, client and AppHost wiring are not. Design: [ADR 0003](docs/decisions/0003-ai-failure-diagnostics.md).
 
 ### Flow
 
@@ -93,9 +93,26 @@ POST /api/Shipments/{id}/diagnosis
 
 ```bash
 cd src/ShipmentDiagnostics
-uv sync          # install dependencies
-uv run pytest    # run tests (no real LLM calls)
+uv sync                        # install dependencies
+uv run ruff check && uv run ruff format --check
+uv run pytest                  # unit, API and offline eval tests (no real LLM calls)
+uv run python -m evals         # offline eval report
+uv run python -m evals --live  # live evals against the configured model (costs money, never in CI)
 ```
+
+### Layout
+
+| Path | Purpose |
+|------|---------|
+| `src/shipment_diagnostics/models.py` | Request/response shapes mirroring `CreateShipmentCommand`; limits mirror `ShipmentFieldLengths.cs` (a test checks) |
+| `src/shipment_diagnostics/pii.py` | Tokenises personal fields, scrubs free text, leak check |
+| `src/shipment_diagnostics/guardrails.py` | Non-request failures, instruction-like input, checks on the model's answer |
+| `src/shipment_diagnostics/llm.py` | `LlmClient` protocol, the model's output schema, `OpenAiLlmClient`, `ScriptedLlmClient` |
+| `src/shipment_diagnostics/prompt.py` | Instructions plus carrier notes (stable, cacheable) and the data message |
+| `src/shipment_diagnostics/service.py` | The pipeline; returns the response plus outcome and violations |
+| `evals/data/cases.json` | Realistic failures with expectations and an ideal scripted answer |
+| `evals/data/attacks.json` | Scripted misbehaving answers the guardrails must catch |
+| `evals/graders.py` | Code-based graders, independent of the service's PII code |
 
 ### Rules
 
@@ -103,9 +120,12 @@ uv run pytest    # run tests (no real LLM calls)
 - **On demand only**: a diagnosis runs when the user asks for it, never automatically when a shipment fails.
 - **Provider-agnostic LLM**: all LLM calls go through the `LlmClient` interface. Provider SDKs are only imported in its implementations; the provider is chosen by `LLM_PROVIDER`.
 - **Carrier docs in the repo**: curated documentation lives in `src/ShipmentDiagnostics/carrier_docs/<carrier>/` (`ups/`, `fedex/`). Only the docs of the shipment's carrier are sent to the LLM.
-- **Return only**: the response is `explanation` + `suggestedRequest`. `suggestedRequest` must validate against the `POST /api/Shipments` body schema. Nothing is resubmitted automatically.
-- **Never invent data**: no account numbers, credentials or personal data the service cannot know. Use a placeholder and say so in the explanation.
-- **Tests**: mock the `LlmClient`; tests must not call a real provider.
+- **Return only**: the response is `explanation` + `suggestedRequest`. `suggestedRequest` must validate against the `POST /api/Shipments` body schema, and is `null` when the request cannot fix the failure. Nothing is resubmitted automatically.
+- **The model proposes changes, the service applies them**: the model returns field changes limited to `EditablePath` in `llm.py`; the service applies them to the original request. Never let the model write a whole request. Carrier, packages, weights and dimensions are never editable.
+- **Personal data never reaches the model**: name, street, phone and package description fields are tokenised (`pii.py`); personal fields can only be set to `<FILL_IN>`. Logs hold codes and outcomes only, never request values or messages.
+- **Fail safe**: any guardrail violation discards the model's answer and returns a summary of the carrier errors with no suggestion.
+- **Tests**: use `ScriptedLlmClient`; tests must not call a real provider.
+- **Evals**: a behaviour change to the prompt, guardrails or carrier notes needs eval cases. A new guardrail needs an attack case. Run the live evals before and after a prompt change and compare.
 
 ## Code Scaffolding
 

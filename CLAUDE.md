@@ -1,6 +1,6 @@
 # Project: Multi-Carrier Shipping API
 
-A .NET API that creates shipments through one interface over multiple carriers (UPS, FedEx) and stores them with tracking and label data. Built with Clean Architecture and run with .NET Aspire. A Python AI service that explains failed shipments and suggests a corrected request is planned (`src/ShipmentDiagnostics`, see `docs/decisions/0003-ai-failure-diagnostics.md`).
+A .NET API that creates shipments through one interface over multiple carriers (UPS, FedEx) and stores them with tracking and label data. Built with Clean Architecture and run with .NET Aspire. A Python AI service that explains failed shipments and suggests a corrected request is in progress: the service is built, the API does not call it yet (`src/ShipmentDiagnostics`, see `docs/decisions/0003-ai-failure-diagnostics.md`).
 
 ## Tech Stack (WHAT)
 - **Runtime:** .NET 10 (SDK pinned in `global.json`), Minimal APIs, nullable enabled
@@ -9,7 +9,7 @@ A .NET API that creates shipments through one interface over multiple carriers (
 - **Patterns:** Clean Architecture, CQRS with MediatR, FluentValidation, AutoMapper, Ardalis.GuardClauses
 - **API docs:** OpenAPI + Scalar (`/scalar`)
 - **Tests:** NUnit, Shouldly, Moq, Respawn; Aspire `TestAppHost` provides PostgreSQL for integration and functional tests
-- **AI diagnostics (planned):** Python 3.12+, FastAPI, `uv`, `pytest`, `ruff`; provider-agnostic LLM behind an `LlmClient` interface
+- **AI diagnostics:** Python 3.12+, FastAPI, Pydantic, `uv`, `pytest`, `ruff`; provider-agnostic LLM behind an `LlmClient` protocol, OpenAI (`openai` SDK, structured outputs) implemented
 
 ## Architecture (WHY)
 Dependencies only flow inward:
@@ -20,18 +20,20 @@ Dependencies only flow inward:
 3. **Infrastructure:** Implements the Application interfaces: `ApplicationDbContext`, entity configurations, interceptors (auditing, domain-event dispatch), Identity and carrier adapters.
 4. **Web:** Thin endpoint groups (`IEndpointGroup` in `Endpoints/`) that only call `ISender.Send(...)` and turn the result into `TypedResults`. No business logic and no `DbContext` access in endpoints.
 5. **AppHost / ServiceDefaults / Shared:** Wiring only. Resource names are constants in `src/Shared/Services.cs`; never hard-code them.
-6. **ShipmentDiagnostics (Python, planned):** A separate FastAPI service run by the AppHost. It sits outside the .NET layers: the API calls it through `IShipmentDiagnosticsClient` (interface in Application, HTTP implementation in `Infrastructure/Diagnostics/`), reached by service discovery. It is stateless and never reads the database.
+6. **ShipmentDiagnostics (Python):** A separate FastAPI service run by the AppHost. It sits outside the .NET layers: the API calls it through `IShipmentDiagnosticsClient` (interface in Application, HTTP implementation in `Infrastructure/Diagnostics/`), reached by service discovery. It is stateless and never reads the database.
 
-## AI Diagnostics Rules (planned)
+## AI Diagnostics Rules
 - **On demand only:** `POST /api/Shipments/{id}/diagnosis` (use case `Shipments/Commands/DiagnoseShipment/`). Nothing runs automatically when a shipment fails.
+- **Python side built, .NET side not yet:** the service answers `POST /diagnoses`. The .NET endpoint, `IShipmentDiagnosticsClient` and AppHost wiring are still to do.
 - **Only `Failed` shipments:** any other status returns 409. The data-isolation rule (`CreatedBy`, or `Administrator`) applies to this endpoint too.
-- **Return only:** the response is `explanation` + `suggestedRequest`, which has the same shape as the `POST /api/Shipments` body and must validate against it. Never resubmit it automatically (retry/idempotency is still open in ADR 0002).
+- **Return only:** the response is `explanation` + `suggestedRequest`, which has the same shape as the `POST /api/Shipments` body and must validate against it (`<FILL_IN>` marks values the user must provide; `null` when the request cannot fix the failure). Never resubmit it automatically (retry/idempotency is still open in ADR 0002).
 - **Provider-agnostic LLM:** all LLM calls go through `LlmClient`. Provider SDKs are imported only in its implementations; provider and model come from `LLM_PROVIDER` / `LLM_MODEL`.
 - **Carrier docs in the repo:** curated docs live in `src/ShipmentDiagnostics/carrier_docs/<carrier>/`. Only the shipment's carrier docs go to the LLM.
-- **Never invent data:** no account numbers, credentials or personal data the service cannot know; use a placeholder and say so in the explanation.
+- **The model proposes, the service applies:** the model returns field changes limited to `EditablePath` (`llm.py`), and `guardrails.check_and_apply` applies them to the original request. Carrier, packages, weights and dimensions are never editable. Personal fields (name, street, phone) may only become `<FILL_IN>`.
+- **Fail safe:** any guardrail violation discards the model's answer and returns a summary of the carrier errors with no suggestion. Outages and account/credential codes (`_NON_REQUEST_CODES`) and instruction-like input never reach the model.
 - **Secrets:** `LLM_API_KEY` comes from the git-ignored `.env` (passed by the AppHost), never from committed config.
-- **Privacy:** a diagnosis sends shipment data (names, addresses, phones) to the LLM provider. Send only what the diagnosis needs.
-- **Tests:** mock `LlmClient`; tests never call a real provider.
+- **Privacy:** personal fields are tokenised and free text is scrubbed in `pii.py`; a leak check blocks any prompt that still holds a personal value. City, state, postal code and country are sent. Calls use `store=False`. Logs carry codes and outcomes only.
+- **Tests and evals:** use `ScriptedLlmClient`; tests never call a real provider. A behaviour change to the prompt, guardrails or carrier notes needs eval cases in `evals/data/cases.json`; a new guardrail needs an attack in `evals/data/attacks.json`. Live evals (`uv run python -m evals --live`) cost money: run them only when asked.
 
 ## Carrier Integration Rules
 - All carriers sit behind `ICarrierShipmentAdapter`, chosen by `CarrierType` through `ICarrierAdapterFactory`. Handlers never refer to a specific carrier class.
@@ -69,14 +71,15 @@ Dependencies only flow inward:
 - `Infrastructure.IntegrationTests` and `Application.FunctionalTests` start PostgreSQL through `TestAppHost` and need Docker.
 - Functional tests inherit from `TestBase`, which resets the database before each test.
 
-### Python (`src/ShipmentDiagnostics`, planned)
+### Python (`src/ShipmentDiagnostics`)
 - Install: `uv sync`
 - Test: `uv run pytest`
 - Lint/format: `uv run ruff check` and `uv run ruff format`
+- Offline evals: `uv run python -m evals` (also run by `pytest`); live: `uv run python -m evals --live`
 - Python code follows PEP 8 with type hints on public functions. Dependencies are declared in `pyproject.toml` and locked in `uv.lock`.
 
 ## Workflow
 1. State a short plan with a check for each step (e.g. "add validator → test for the invalid input fails, then passes").
 2. Bug fix: write a failing test first. New feature: add tests at the right level (Domain unit, Application unit, functional).
-3. Before committing, run `dotnet build` and the relevant tests. CI (`.github/workflows/ci.yml`) builds in Release and runs every test on every push. Once the Python service exists, CI must also run `ruff` and `pytest` for it.
+3. Before committing, run `dotnet build` and the relevant tests. CI (`.github/workflows/ci.yml`) builds in Release and runs every test on every push. A second CI job runs `ruff` and `pytest` (including the offline evals) for the Python service.
 4. Commit messages use Conventional Commits, matching the history: `feat(scope):`, `fix(scope):`, `chore:`, `ci:`.
