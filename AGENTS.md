@@ -31,7 +31,7 @@ dotnet test --project tests/Application.UnitTests
 ### Test Categories
 
 - **Unit tests** (`tests/*.UnitTests`): Fast, isolated tests
-- **Functional tests** (`tests/Application.FunctionalTests`): Full AppHost simulation with in-memory DB
+- **Functional tests** (`tests/Application.FunctionalTests`): End-to-end use cases against PostgreSQL started by `tests/TestAppHost` (needs Docker)
 - **Integration tests** (`tests/Infrastructure.IntegrationTests`): PostgreSQL-backed infrastructure tests
 
 ## Architecture
@@ -39,9 +39,7 @@ dotnet test --project tests/Application.UnitTests
 ### Layer Dependencies (strict, no cycles)
 
 ```
-Web → Application → Domain
-     ↓
-Infrastructure → Domain
+Web / AppHost → Infrastructure → Application → Domain
 ```
 
 ### Core Layers
@@ -51,7 +49,7 @@ Infrastructure → Domain
 | `src/Domain` | Core entities, value objects, domain events | `Entities/`, `Enums/`, `ValueObjects/`, `Events/` |
 | `src/Application` | Use cases, commands, queries, business logic | `Shipments/` (feature), `DependencyInjection.cs` |
 | `src/Infrastructure` | Data access, external adapters, identity | `Carriers/` (FedEx/UPS adapters), `Data/`, `Identity/` |
-| `src/Web` | ASP.NET Core API, UI layer | `Program.cs`, Controllers |
+| `src/Web` | ASP.NET Core Minimal API endpoints, authentication, OpenAPI | `Program.cs`, `Endpoints/` (`IEndpointGroup`) |
 | `src/AppHost` | Aspire orchestration, service composition | `appsettings.*.json` |
 | `src/ServiceDefaults` | Shared service defaults (logging, health, etc.) | - |
 | `src/ShipmentDiagnostics` | *Planned.* Python (FastAPI) AI service for failed shipments | `carrier_docs/<carrier>/`, `LlmClient` |
