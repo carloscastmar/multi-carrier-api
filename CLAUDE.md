@@ -1,6 +1,6 @@
 # Project: Multi-Carrier Shipping API
 
-A .NET API that creates shipments through one interface over multiple carriers (UPS, FedEx) and stores them with tracking and label data. Built with Clean Architecture and run with .NET Aspire.
+A .NET API that creates shipments through one interface over multiple carriers (UPS, FedEx) and stores them with tracking and label data. Built with Clean Architecture and run with .NET Aspire. A Python AI service that explains failed shipments and suggests a corrected request is planned (`src/ShipmentDiagnostics`, see `docs/decisions/0003-ai-failure-diagnostics.md`).
 
 ## Tech Stack (WHAT)
 - **Runtime:** .NET 10 (SDK pinned in `global.json`), Minimal APIs, nullable enabled
@@ -9,6 +9,7 @@ A .NET API that creates shipments through one interface over multiple carriers (
 - **Patterns:** Clean Architecture, CQRS with MediatR, FluentValidation, AutoMapper, Ardalis.GuardClauses
 - **API docs:** OpenAPI + Scalar (`/scalar`)
 - **Tests:** NUnit, Shouldly, Moq, Respawn; Aspire `TestAppHost` provides PostgreSQL for integration and functional tests
+- **AI diagnostics (planned):** Python 3.12+, FastAPI, `uv`, `pytest`, `ruff`; provider-agnostic LLM behind an `LlmClient` interface
 
 ## Architecture (WHY)
 Dependencies only flow inward:
@@ -19,11 +20,23 @@ Dependencies only flow inward:
 3. **Infrastructure:** Implements the Application interfaces: `ApplicationDbContext`, entity configurations, interceptors (auditing, domain-event dispatch), Identity and carrier adapters.
 4. **Web:** Thin endpoint groups (`IEndpointGroup` in `Endpoints/`) that only call `ISender.Send(...)` and turn the result into `TypedResults`. No business logic and no `DbContext` access in endpoints.
 5. **AppHost / ServiceDefaults / Shared:** Wiring only. Resource names are constants in `src/Shared/Services.cs`; never hard-code them.
+6. **ShipmentDiagnostics (Python, planned):** A separate FastAPI service run by the AppHost. It sits outside the .NET layers: the API calls it through `IShipmentDiagnosticsClient` (interface in Application, HTTP implementation in `Infrastructure/Diagnostics/`), reached by service discovery. It is stateless and never reads the database.
+
+## AI Diagnostics Rules (planned)
+- **On demand only:** `POST /api/Shipments/{id}/diagnosis` (use case `Shipments/Commands/DiagnoseShipment/`). Nothing runs automatically when a shipment fails.
+- **Only `Failed` shipments:** any other status returns 409. The data-isolation rule (`CreatedBy`, or `Administrator`) applies to this endpoint too.
+- **Return only:** the response is `explanation` + `suggestedRequest`, which has the same shape as the `POST /api/Shipments` body and must validate against it. Never resubmit it automatically (retry/idempotency is still open in ADR 0002).
+- **Provider-agnostic LLM:** all LLM calls go through `LlmClient`. Provider SDKs are imported only in its implementations; provider and model come from `LLM_PROVIDER` / `LLM_MODEL`.
+- **Carrier docs in the repo:** curated docs live in `src/ShipmentDiagnostics/carrier_docs/<carrier>/`. Only the shipment's carrier docs go to the LLM.
+- **Never invent data:** no account numbers, credentials or personal data the service cannot know; use a placeholder and say so in the explanation.
+- **Secrets:** `LLM_API_KEY` comes from the git-ignored `.env` (passed by the AppHost), never from committed config.
+- **Privacy:** a diagnosis sends shipment data (names, addresses, phones) to the LLM provider. Send only what the diagnosis needs.
+- **Tests:** mock `LlmClient`; tests never call a real provider.
 
 ## Carrier Integration Rules
 - All carriers sit behind `ICarrierShipmentAdapter`, chosen by `CarrierType` through `ICarrierAdapterFactory`. Handlers never refer to a specific carrier class.
 - Each carrier has a real adapter (`Infrastructure/Carriers/<Carrier>/`) and a mock (`Infrastructure/Carriers/Mock<Carrier>Adapter.cs`). `Carriers:<Carrier>:UseMock` in configuration chooses which one is registered in `DependencyInjection.AddCarrierAdapters`.
-- Adding a carrier means: a new `CarrierType` value, a real adapter and a mock, an options entry in `CarriersOptions` and `appsettings.json`, registration in `AddCarrierAdapters`, plus tests.
+- Adding a carrier means: a new `CarrierType` value, a real adapter and a mock, an options entry in `CarriersOptions` and `appsettings.json`, registration in `AddCarrierAdapters`, its documentation in `src/ShipmentDiagnostics/carrier_docs/<carrier>/`, plus tests.
 - Carrier-specific request/response shapes stay inside the adapter. Map them to `ShipmentRequest` / `CarrierShipmentResponse`; never let them reach Application or Domain.
 - An expected carrier rejection returns `CarrierShipmentResponse.Failure(...)`; it does not throw. The handler stores the shipment as `Failed` and the endpoint returns 422.
 - Never commit carrier credentials. `AccountNumber`, `ClientId` and `ClientSecret` are not in `appsettings.json` at all; they come from the git-ignored `.env` file at the repo root (read by the AppHost, see `.env.example`) or Key Vault.
@@ -56,8 +69,14 @@ Dependencies only flow inward:
 - `Infrastructure.IntegrationTests` and `Application.FunctionalTests` start PostgreSQL through `TestAppHost` and need Docker.
 - Functional tests inherit from `TestBase`, which resets the database before each test.
 
+### Python (`src/ShipmentDiagnostics`, planned)
+- Install: `uv sync`
+- Test: `uv run pytest`
+- Lint/format: `uv run ruff check` and `uv run ruff format`
+- Python code follows PEP 8 with type hints on public functions. Dependencies are declared in `pyproject.toml` and locked in `uv.lock`.
+
 ## Workflow
 1. State a short plan with a check for each step (e.g. "add validator → test for the invalid input fails, then passes").
 2. Bug fix: write a failing test first. New feature: add tests at the right level (Domain unit, Application unit, functional).
-3. Before committing, run `dotnet build` and the relevant tests. CI (`.github/workflows/ci.yml`) builds in Release and runs every test on every push.
+3. Before committing, run `dotnet build` and the relevant tests. CI (`.github/workflows/ci.yml`) builds in Release and runs every test on every push. Once the Python service exists, CI must also run `ruff` and `pytest` for it.
 4. Commit messages use Conventional Commits, matching the history: `feat(scope):`, `fix(scope):`, `chore:`, `ci:`.

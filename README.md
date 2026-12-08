@@ -4,7 +4,7 @@
 
 A .NET 10 Web API that creates shipments through a single endpoint across multiple carriers (UPS and FedEx) and stores each shipment with its tracking number and label. Callers send one carrier-neutral request; carrier adapters translate it to each carrier's own API.
 
-> **Status:** The real FedEx adapter has been tested against the FedEx sandbox. The real UPS adapter has only been tested against fake HTTP responses, not yet against the UPS test environment. Both carriers run on mock adapters by default (`Carriers:<Carrier>:UseMock` is `true`), so the project works without any carrier account.
+> **Status:** The real FedEx adapter has been tested against the FedEx sandbox. The real UPS adapter has only been tested against fake HTTP responses, not yet against the UPS test environment. Both carriers run on mock adapters by default (`Carriers:<Carrier>:UseMock` is `true`), so the project works without any carrier account. An AI diagnostics service for failed shipments is planned (see [AI diagnostics](#ai-diagnostics-planned)).
 
 ## Tech Stack
 
@@ -15,6 +15,7 @@ A .NET 10 Web API that creates shipments through a single endpoint across multip
 - MediatR (CQRS), FluentValidation, AutoMapper
 - OpenAPI with a Scalar API reference
 - NUnit, Shouldly, Moq and Respawn for tests
+- Python with FastAPI for the AI diagnostics service (planned), with a provider-agnostic LLM client and `pytest` for tests
 
 ## Architecture
 
@@ -33,6 +34,7 @@ Web / AppHost  ──>  Infrastructure  ──>  Application  ──>  Domain
 | `src/AppHost` | Aspire host that runs PostgreSQL and the API together |
 | `src/ServiceDefaults` | Shared telemetry, health check and service discovery setup |
 | `src/Shared` | Resource names shared by the AppHost and the API |
+| `src/ShipmentDiagnostics` | *Planned.* Python (FastAPI) service that explains failed shipments and suggests a corrected request |
 
 ### Carrier adapters
 
@@ -46,12 +48,30 @@ The real adapters (`Infrastructure/Carriers/Ups/`, `Infrastructure/Carriers/FedE
 - If the carrier answers with an error status and its body lists errors, the shipment fails with those errors (codes and messages as the carrier sent them) instead of throwing. For FedEx, the field details in `parameterList` are added to the message.
 - Only the first package's label and tracking number are returned for multi-package shipments.
 
+### AI diagnostics (planned)
+
+When a carrier rejects a shipment, its error codes rarely say how to fix the request. A Python service reads a failed shipment, explains the failure in plain language and suggests a corrected request, using the carrier's documentation. The design is recorded in [ADR 0003](docs/decisions/0003-ai-failure-diagnostics.md).
+
+```
+POST /api/Shipments/{id}/diagnosis
+  Web endpoint ──> DiagnoseShipment handler (Application) ──> IShipmentDiagnosticsClient (Infrastructure)
+    ──HTTP──> ShipmentDiagnostics (Python) ──> LLM + carrier_docs/<carrier>/
+```
+
+- The diagnosis is **on demand**: the user asks for it; nothing runs automatically when a shipment fails.
+- The .NET handler loads the shipment with the usual ownership rule and only accepts shipments with status `Failed`. It sends the shipment and its carrier errors to the Python service, which the AppHost runs and the API reaches through service discovery.
+- The Python service is stateless and never reads the database.
+- The LLM provider is not fixed: the service talks to an internal `LlmClient` interface and the provider, model and key come from configuration.
+- Carrier documentation is curated and stored in the repository, one folder per carrier (`src/ShipmentDiagnostics/carrier_docs/ups/`, `.../fedex/`). Only the docs of the shipment's carrier are used.
+- The suggested request is **returned, not submitted**. The user decides whether to send it to `POST /api/Shipments`.
+
 ## Getting Started
 
 ### Prerequisites
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) (version pinned in `global.json`)
 - Docker, used by Aspire to run PostgreSQL
+- For the planned AI diagnostics service: Python 3.12+ and [uv](https://docs.astral.sh/uv/)
 
 ### Run
 
@@ -94,6 +114,16 @@ cp .env.example .env
 
 The AppHost reads `.env` and passes these values to the API as environment variables. `.env` is git-ignored.
 
+The planned AI diagnostics service reads its LLM settings from the same `.env` file:
+
+| `.env` variable | Purpose |
+| --- | --- |
+| `LLM_PROVIDER` | Which LLM provider the `LlmClient` uses |
+| `LLM_MODEL` | Model name for that provider |
+| `LLM_API_KEY` | API key for that provider |
+
+A diagnosis sends the failed shipment (names, addresses, phone numbers and carrier errors) to the configured LLM provider.
+
 The URLs above are the carriers' test environments. For production, use `https://onlinetools.ups.com` for UPS and `https://apis.fedex.com` for FedEx.
 
 Do not commit carrier credentials. Provide them through `.env` locally, or through Azure Key Vault by setting `AZURE_KEY_VAULT_ENDPOINT`. For now the account and credentials are global per carrier; per-user carrier accounts are planned in [ADR 0001](docs/decisions/0001-carrier-account-credentials.md).
@@ -109,6 +139,7 @@ All shipment endpoints require a bearer token.
 | `POST` | `/api/Users/refresh` | Exchange a refresh token for a new access token |
 | `POST` | `/api/Shipments` | Create a shipment with the selected carrier |
 | `GET` | `/api/Shipments/{id}` | Get a shipment by ID |
+| `POST` | `/api/Shipments/{id}/diagnosis` | *Planned.* Explain why a failed shipment was rejected and suggest a corrected request |
 
 ### Create a shipment
 
@@ -166,6 +197,35 @@ Responses:
 
 Users can only read the shipments they created. Administrators can read all shipments.
 
+### Diagnose a failed shipment (planned)
+
+```http
+POST /api/Shipments/{id}/diagnosis
+Authorization: Bearer <token>
+```
+
+```json
+{
+  "explanation": "FedEx rejected the shipment because the recipient phone number is missing. FedEx requires a phone number for the recipient on every shipment.",
+  "suggestedRequest": {
+    "carrier": 2,
+    "shipFrom": { "...": "unchanged" },
+    "shipTo": { "...": "same as before", "phone": "<recipient phone number>" },
+    "packages": [ { "...": "unchanged" } ],
+    "serviceLevel": "Ground"
+  }
+}
+```
+
+`suggestedRequest` has the same shape as the `POST /api/Shipments` body. It is only a suggestion: nothing is resubmitted, and values the service cannot know (such as a missing phone number) are left as placeholders for the user to fill in.
+
+Responses:
+
+- **200 OK**: the explanation and the suggested request.
+- **404 Not Found**: the shipment does not exist or belongs to another user.
+- **409 Conflict**: the shipment's status is not `Failed`.
+- **503 Service Unavailable**: the diagnostics service or the LLM provider could not be reached.
+
 ## Development
 
 ### Build
@@ -199,12 +259,21 @@ dotnet test
 
 The integration and functional tests start PostgreSQL through `tests/TestAppHost`.
 
+The planned Python diagnostics service has its own tests, which do not call a real LLM:
+
+```bash
+cd src/ShipmentDiagnostics
+uv sync
+uv run pytest
+```
+
 ### Design decisions
 
 Decisions are recorded in [`docs/decisions`](docs/decisions):
 
 - [0001 Carrier account credentials](docs/decisions/0001-carrier-account-credentials.md): accepted. Users connect their own carrier account once (bring your own account). Not built yet.
 - [0002 Idempotency key](docs/decisions/0002-use-of-idempotency-key.md): proposed and still open. Retrying a failed shipment request safely is not implemented yet.
+- [0003 AI diagnostics for failed shipments](docs/decisions/0003-ai-failure-diagnostics.md): accepted. A Python service explains failed shipments and suggests a corrected request. Not built yet.
 
 ### Licensing note
 
