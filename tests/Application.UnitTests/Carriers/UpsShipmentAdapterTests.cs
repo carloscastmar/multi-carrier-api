@@ -151,19 +151,50 @@ public class UpsShipmentAdapterTests
     }
 
     [Test]
-    public async Task ShouldThrowAndRefreshTokenOnUnauthorized()
+    public async Task ShouldReturnCarrierErrorsAndRefreshTokenOnUnauthorized()
     {
         _handler.Enqueue(HttpStatusCode.OK, TokenJson);
         _handler.Enqueue(HttpStatusCode.Unauthorized, """{"response":{"errors":[{"code":"250002","message":"Invalid Authentication Information"}]}}""");
         _handler.Enqueue(HttpStatusCode.OK, TokenJson);
         _handler.Enqueue(HttpStatusCode.OK, SuccessJson);
 
-        await Should.ThrowAsync<HttpRequestException>(
-            () => _adapter.CreateShipmentAsync(Request, CancellationToken.None));
+        var result = await _adapter.CreateShipmentAsync(Request, CancellationToken.None);
         var retry = await _adapter.CreateShipmentAsync(Request, CancellationToken.None);
 
+        result.Succeeded.ShouldBeFalse();
+        var error = result.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("250002");
+        error.Message.ShouldBe("Invalid Authentication Information");
         retry.Succeeded.ShouldBeTrue();
         _handler.Requests.Count(r => r.Uri.EndsWith("/oauth/token")).ShouldBe(2);
+    }
+
+    [TestCase(HttpStatusCode.Forbidden)]
+    [TestCase(HttpStatusCode.NotFound)]
+    [TestCase(HttpStatusCode.InternalServerError)]
+    [TestCase(HttpStatusCode.ServiceUnavailable)]
+    public async Task ShouldReturnCarrierErrorsForAnyErrorStatus(HttpStatusCode status)
+    {
+        _handler.Enqueue(HttpStatusCode.OK, TokenJson);
+        _handler.Enqueue(status, """{"response":{"errors":[{"code":"190001","message":"The service is temporarily unavailable"},{"code":"190002","message":"Please try again later"}]}}""");
+
+        var result = await _adapter.CreateShipmentAsync(Request, CancellationToken.None);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Errors.Select(e => e.Code).ShouldBe(["190001", "190002"]);
+        result.Errors.Select(e => e.Message).ShouldBe(["The service is temporarily unavailable", "Please try again later"]);
+    }
+
+    [TestCase("")]
+    [TestCase("<html>Bad Gateway</html>")]
+    [TestCase("""{"response":{"errors":[]}}""")]
+    public async Task ShouldThrowWhenErrorResponseHasNoCarrierErrors(string body)
+    {
+        _handler.Enqueue(HttpStatusCode.OK, TokenJson);
+        _handler.Enqueue(HttpStatusCode.BadGateway, body);
+
+        await Should.ThrowAsync<HttpRequestException>(
+            () => _adapter.CreateShipmentAsync(Request, CancellationToken.None));
     }
 
     [Test]

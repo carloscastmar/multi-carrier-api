@@ -86,8 +86,8 @@ public class UpsShipmentAdapter : ICarrierShipmentAdapter
         {
             _tokenProvider.Invalidate();
         }
-        else if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity
-                 && TryParseErrors(content, out var errors))
+
+        if (TryParseErrors(content, out var errors))
         {
             return CarrierShipmentResponse.Failure("UPS rejected the shipment.", errors);
         }
