@@ -11,7 +11,7 @@ var databaseServer = builder
         container.WithLifetime(ContainerLifetime.Persistent))
     .AddDatabase(Services.Database);
 
-var web = builder.AddProject<Projects.Web>(Services.WebApi)
+var web = builder.AddDotnetProject(Services.WebApi, "../Web/Web.csproj")
     .WithReference(databaseServer)
     .WaitFor(databaseServer)
     .WithExternalHttpEndpoints()
