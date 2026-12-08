@@ -167,18 +167,50 @@ public class FedExShipmentAdapterTests
     }
 
     [Test]
-    public async Task ShouldThrowAndRefreshTokenOnUnauthorized()
+    public async Task ShouldReturnCarrierErrorsAndRefreshTokenOnUnauthorized()
     {
         _handler.Enqueue(HttpStatusCode.OK, TokenJson);
         _handler.Enqueue(HttpStatusCode.Unauthorized, """{"errors":[{"code":"NOT.AUTHORIZED.ERROR","message":"Access token expired."}]}""");
         _handler.Enqueue(HttpStatusCode.OK, TokenJson);
         _handler.Enqueue(HttpStatusCode.OK, SuccessJson);
 
-        await Should.ThrowAsync<HttpRequestException>(
-            () => _adapter.CreateShipmentAsync(Request, CancellationToken.None));
+        var result = await _adapter.CreateShipmentAsync(Request, CancellationToken.None);
         var retry = await _adapter.CreateShipmentAsync(Request, CancellationToken.None);
 
+        result.Succeeded.ShouldBeFalse();
+        var error = result.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("NOT.AUTHORIZED.ERROR");
+        error.Message.ShouldBe("Access token expired.");
         retry.Succeeded.ShouldBeTrue();
         _handler.Requests.Count(r => r.Uri.EndsWith("/oauth/token")).ShouldBe(2);
+    }
+
+    [TestCase(HttpStatusCode.Forbidden)]
+    [TestCase(HttpStatusCode.NotFound)]
+    [TestCase(HttpStatusCode.InternalServerError)]
+    [TestCase(HttpStatusCode.ServiceUnavailable)]
+    public async Task ShouldReturnCarrierErrorsForAnyErrorStatus(HttpStatusCode status)
+    {
+        _handler.Enqueue(HttpStatusCode.OK, TokenJson);
+        _handler.Enqueue(status,
+            """{"transactionId":"t-1","errors":[{"code":"SYSTEM.UNAVAILABLE.EXCEPTION","message":"The service is currently unavailable."},{"code":"INTERNAL.SERVER.ERROR","message":"Please try again later."}]}""");
+
+        var result = await _adapter.CreateShipmentAsync(Request, CancellationToken.None);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Errors.Select(e => e.Code).ShouldBe(["SYSTEM.UNAVAILABLE.EXCEPTION", "INTERNAL.SERVER.ERROR"]);
+        result.Errors.Select(e => e.Message).ShouldBe(["The service is currently unavailable.", "Please try again later."]);
+    }
+
+    [TestCase("")]
+    [TestCase("<html>Bad Gateway</html>")]
+    [TestCase("""{"errors":[]}""")]
+    public async Task ShouldThrowWhenErrorResponseHasNoCarrierErrors(string body)
+    {
+        _handler.Enqueue(HttpStatusCode.OK, TokenJson);
+        _handler.Enqueue(HttpStatusCode.BadGateway, body);
+
+        await Should.ThrowAsync<HttpRequestException>(
+            () => _adapter.CreateShipmentAsync(Request, CancellationToken.None));
     }
 }
