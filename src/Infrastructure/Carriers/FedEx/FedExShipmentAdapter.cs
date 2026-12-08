@@ -220,7 +220,7 @@ public class FedExShipmentAdapter : ICarrierShipmentAdapter
                 .Select(e => new CarrierError
                 {
                     Code = e?["code"]?.GetValue<string>() ?? string.Empty,
-                    Message = e?["message"]?.GetValue<string>() ?? string.Empty
+                    Message = BuildErrorMessage(e)
                 })
                 .ToList();
             return true;
@@ -229,5 +229,17 @@ public class FedExShipmentAdapter : ICarrierShipmentAdapter
         {
             return false;
         }
+    }
+
+    private static string BuildErrorMessage(JsonNode? error)
+    {
+        var message = error?["message"]?.GetValue<string>() ?? string.Empty;
+        if (error?["parameterList"] is not JsonArray parameters || parameters.Count == 0)
+        {
+            return message;
+        }
+
+        var details = parameters.Select(p => $"{p?["key"]?.GetValue<string>()}: {p?["value"]?.GetValue<string>()}");
+        return $"{message} ({string.Join("; ", details)})";
     }
 }

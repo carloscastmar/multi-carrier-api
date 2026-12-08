@@ -1,4 +1,5 @@
-﻿using MultiCarrierApi.Application.Common.Interfaces;
+﻿using System.Net;
+using MultiCarrierApi.Application.Common.Interfaces;
 using MultiCarrierApi.Infrastructure.Carriers;
 using MultiCarrierApi.Infrastructure.Carriers.FedEx;
 using MultiCarrierApi.Infrastructure.Carriers.Ups;
@@ -77,7 +78,11 @@ public static class DependencyInjection
         }
         else
         {
-            builder.Services.AddHttpClient(FedExShipmentAdapter.HttpClientName);
+            builder.Services.AddHttpClient(FedExShipmentAdapter.HttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+                {
+                    AutomaticDecompression = DecompressionMethods.All
+                });
             builder.Services.AddSingleton<FedExTokenProvider>();
             AddInstrumentedAdapter<FedExShipmentAdapter>(builder.Services);
         }

@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Text.Json.Nodes;
 using MultiCarrierApi.Application.Shipments.Models;
 using MultiCarrierApi.Domain.Enums;
@@ -200,6 +200,23 @@ public class FedExShipmentAdapterTests
         result.Succeeded.ShouldBeFalse();
         result.Errors.Select(e => e.Code).ShouldBe(["SYSTEM.UNAVAILABLE.EXCEPTION", "INTERNAL.SERVER.ERROR"]);
         result.Errors.Select(e => e.Message).ShouldBe(["The service is currently unavailable.", "Please try again later."]);
+    }
+
+    [Test]
+    public async Task ShouldIncludeParameterDetailsInErrorMessage()
+    {
+        _handler.Enqueue(HttpStatusCode.OK, TokenJson);
+        _handler.Enqueue(HttpStatusCode.BadRequest,
+            """{"transactionId":"t-1","errors":[{"code":"INVALID.INPUT.EXCEPTION","message":"Validation failed for object='shipShipmentInputVO'. Error count: 2","parameterList":[{"key":"NotNull.shipShipmentInputVO.requestedShipment.recipients[0].contact.phoneNumber","value":"phoneNumber cannot be null"},{"key":"NotNull.shipShipmentInputVO.requestedShipment.shipper.contact.phoneNumber","value":"phoneNumber cannot be null"}]}]}""");
+
+        var result = await _adapter.CreateShipmentAsync(Request, CancellationToken.None);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Errors.Single().Code.ShouldBe("INVALID.INPUT.EXCEPTION");
+        result.Errors.Single().Message.ShouldBe(
+            "Validation failed for object='shipShipmentInputVO'. Error count: 2 " +
+            "(NotNull.shipShipmentInputVO.requestedShipment.recipients[0].contact.phoneNumber: phoneNumber cannot be null; " +
+            "NotNull.shipShipmentInputVO.requestedShipment.shipper.contact.phoneNumber: phoneNumber cannot be null)");
     }
 
     [TestCase("")]
