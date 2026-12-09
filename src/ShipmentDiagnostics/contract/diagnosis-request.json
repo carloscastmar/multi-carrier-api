@@ -1,0 +1,42 @@
+{
+  "shipmentId": 42,
+  "request": {
+    "carrier": 2,
+    "shipFrom": {
+      "name": "Acme Warehouse",
+      "street1": "123 Main St",
+      "street2": null,
+      "city": "Chicago",
+      "state": "IL",
+      "postalCode": "60601",
+      "countryCode": "US",
+      "phone": "3125550100"
+    },
+    "shipTo": {
+      "name": "Jane Doe",
+      "street1": "456 Oak Ave",
+      "street2": "Apt 2",
+      "city": "Atlanta",
+      "state": "GA",
+      "postalCode": "30301",
+      "countryCode": "US",
+      "phone": null
+    },
+    "packages": [
+      {
+        "weight": { "value": 5.5, "unit": 1 },
+        "dimensions": { "length": 12, "width": 8, "height": 6, "unit": 1 },
+        "description": "Books"
+      }
+    ],
+    "serviceLevel": "Ground"
+  },
+  "failureReason": "FedEx rejected the shipment.",
+  "errors": [
+    {
+      "code": "RECIPIENTS.CONTACT.PHONENUMBER.REQUIRED",
+      "message": "Recipient phone number is required.",
+      "field": null
+    }
+  ]
+}

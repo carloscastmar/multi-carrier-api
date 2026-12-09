@@ -4,7 +4,7 @@
 
 Clean Architecture .NET solution (v10.8.0) using Aspire for distributed development. Core domain: multi-carrier shipping integration (FedEx, UPS).
 
-A Python AI diagnostics service (`src/ShipmentDiagnostics`) is being built: it explains why a carrier rejected a shipment and suggests a corrected request. See [AI Diagnostics Service (Python)](#ai-diagnostics-service-python) and [ADR 0003](docs/decisions/0003-ai-failure-diagnostics.md).
+A Python AI diagnostics service (`src/ShipmentDiagnostics`) explains why a carrier rejected a shipment and suggests a corrected request. See [AI Diagnostics Service (Python)](#ai-diagnostics-service-python) and [ADR 0003](docs/decisions/0003-ai-failure-diagnostics.md).
 
 ## Build & Run
 
@@ -52,7 +52,7 @@ Web / AppHost → Infrastructure → Application → Domain
 | `src/Web` | ASP.NET Core Minimal API endpoints, authentication, OpenAPI | `Program.cs`, `Endpoints/` (`IEndpointGroup`) |
 | `src/AppHost` | Aspire orchestration, service composition | `appsettings.*.json` |
 | `src/ServiceDefaults` | Shared service defaults (logging, health, etc.) | - |
-| `src/ShipmentDiagnostics` | Python (FastAPI) AI service for failed shipments; not yet called by the API | `src/shipment_diagnostics/`, `carrier_docs/<carrier>/`, `evals/` |
+| `src/ShipmentDiagnostics` | Python (FastAPI) AI service for failed shipments, called by the API | `src/shipment_diagnostics/`, `carrier_docs/<carrier>/`, `evals/` |
 
 ## Key Dependencies
 
@@ -72,11 +72,11 @@ Each carrier has a real adapter and a mock. `Carriers:<Carrier>:UseMock` in `src
 
 ### LLM Configuration
 
-The diagnostics service reads `LLM_PROVIDER` (`openai`), `LLM_MODEL` and `LLM_API_KEY` from the environment and fails at startup if one is missing. They live in the same `.env` file; once the AppHost runs the service it will pass them on. Never commit the key.
+The diagnostics service reads `LLM_PROVIDER` (`openai`), `LLM_MODEL` and `LLM_API_KEY` from the environment and fails at startup if one is missing. They live in the same `.env` file; the AppHost passes them to the service. Never commit the key.
 
 ## AI Diagnostics Service (Python)
 
-*In progress.* The Python service is built (`POST /diagnoses`, `GET /health`); the .NET endpoint, client and AppHost wiring are not. Design: [ADR 0003](docs/decisions/0003-ai-failure-diagnostics.md).
+The Python service answers `POST /diagnoses` and `GET /health`; the API calls it from `POST /api/Shipments/{id}/diagnosis`. Design: [ADR 0003](docs/decisions/0003-ai-failure-diagnostics.md).
 
 ### Flow
 
@@ -87,7 +87,9 @@ POST /api/Shipments/{id}/diagnosis
 ```
 
 - **.NET side**: use case in `Application/Shipments/Commands/DiagnoseShipment/`, interface `IShipmentDiagnosticsClient` in `Application/Common/Interfaces`, HTTP implementation in `Infrastructure/Diagnostics/`. The handler applies the `CreatedBy`/`Administrator` ownership rule and only accepts `Failed` shipments (409 otherwise).
-- **Python side**: FastAPI app run by the AppHost; its resource name is a constant in `src/Shared/Services.cs` (`Services.ShipmentDiagnostics`), and the API reaches it through service discovery.
+- **Client**: `ShipmentDiagnosticsClient` drops the standard resilience handler (no retries: the Python service already retries the LLM call) and waits up to 100 seconds. Connection failures, timeouts and 503 become `ShipmentDiagnosticsUnavailableException`, which the API returns as 503.
+- **Python side**: FastAPI app (`shipment_diagnostics.main:app`) run by the AppHost with `uv`; its resource name is a constant in `src/Shared/Services.cs` (`Services.ShipmentDiagnostics`), and the API reaches it through service discovery. The AppHost passes the `LLM_*` values from `.env`.
+- **Contract**: `src/ShipmentDiagnostics/contract/` holds a request and a response example of `POST /diagnoses`. The .NET client tests and the Python tests both check them; change both sides and the examples together.
 
 ### Commands
 

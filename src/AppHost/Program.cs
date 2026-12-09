@@ -11,12 +11,21 @@ var databaseServer = builder
         container.WithLifetime(ContainerLifetime.Persistent))
     .AddDatabase(Services.Database);
 
+var envFile = Path.Combine(builder.AppHostDirectory, "..", "..", ".env");
+
+var diagnostics = builder
+    .AddUvicornApp(Services.ShipmentDiagnostics, "../ShipmentDiagnostics", "shipment_diagnostics.main:app")
+    .WithUv()
+    .WithLlmSettings(envFile)
+    .WithHttpHealthCheck("/health");
+
 var web = builder.AddDotnetProject(Services.WebApi, "../Web/Web.csproj")
     .WithReference(databaseServer)
     .WaitFor(databaseServer)
+    .WithReference(diagnostics)
     .WithExternalHttpEndpoints()
     .WithAspNetCoreEnvironment()
-    .WithCarrierCredentials(Path.Combine(builder.AppHostDirectory, "..", "..", ".env"))
+    .WithCarrierCredentials(envFile)
     .WithUrlForEndpoint("http", url =>
     {
         url.DisplayText = "Scalar API Reference";

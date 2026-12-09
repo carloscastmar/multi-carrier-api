@@ -1,6 +1,6 @@
 # Project: Multi-Carrier Shipping API
 
-A .NET API that creates shipments through one interface over multiple carriers (UPS, FedEx) and stores them with tracking and label data. Built with Clean Architecture and run with .NET Aspire. A Python AI service that explains failed shipments and suggests a corrected request is in progress: the service is built, the API does not call it yet (`src/ShipmentDiagnostics`, see `docs/decisions/0003-ai-failure-diagnostics.md`).
+A .NET API that creates shipments through one interface over multiple carriers (UPS, FedEx) and stores them with tracking and label data. Built with Clean Architecture and run with .NET Aspire. A Python AI service explains failed shipments and suggests a corrected request (`src/ShipmentDiagnostics`, see `docs/decisions/0003-ai-failure-diagnostics.md`).
 
 ## Tech Stack (WHAT)
 - **Runtime:** .NET 10 (SDK pinned in `global.json`), Minimal APIs, nullable enabled
@@ -24,7 +24,8 @@ Dependencies only flow inward:
 
 ## AI Diagnostics Rules
 - **On demand only:** `POST /api/Shipments/{id}/diagnosis` (use case `Shipments/Commands/DiagnoseShipment/`). Nothing runs automatically when a shipment fails.
-- **Python side built, .NET side not yet:** the service answers `POST /diagnoses`. The .NET endpoint, `IShipmentDiagnosticsClient` and AppHost wiring are still to do.
+- **REST contract:** the service answers `POST /diagnoses`. Example bodies in `src/ShipmentDiagnostics/contract/` are checked by both the .NET and the Python tests; change both sides and the examples together.
+- **No retries from .NET:** `ShipmentDiagnosticsClient` drops the standard resilience handler (the service retries the LLM itself) and waits up to 100 s. Outages become `ShipmentDiagnosticsUnavailableException` → 503.
 - **Only `Failed` shipments:** any other status returns 409. The data-isolation rule (`CreatedBy`, or `Administrator`) applies to this endpoint too.
 - **Return only:** the response is `explanation` + `suggestedRequest`, which has the same shape as the `POST /api/Shipments` body and must validate against it (`<FILL_IN>` marks values the user must provide; `null` when the request cannot fix the failure). Never resubmit it automatically (retry/idempotency is still open in ADR 0002).
 - **Provider-agnostic LLM:** all LLM calls go through `LlmClient`. Provider SDKs are imported only in its implementations; provider and model come from `LLM_PROVIDER` / `LLM_MODEL`.

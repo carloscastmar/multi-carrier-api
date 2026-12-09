@@ -4,7 +4,7 @@
 
 A .NET 10 Web API that creates shipments through a single endpoint across multiple carriers (UPS and FedEx) and stores each shipment with its tracking number and label. Callers send one carrier-neutral request; carrier adapters translate it to each carrier's own API.
 
-> **Status:** The real FedEx adapter has been tested against the FedEx sandbox. The real UPS adapter has only been tested against fake HTTP responses, not yet against the UPS test environment. Both carriers run on mock adapters by default (`Carriers:<Carrier>:UseMock` is `true`), so the project works without any carrier account. An AI diagnostics service for failed shipments is being built: the Python service works, but the API does not call it yet (see [AI diagnostics](#ai-diagnostics-in-progress)).
+> **Status:** The real FedEx adapter has been tested against the FedEx sandbox. The real UPS adapter has only been tested against fake HTTP responses, not yet against the UPS test environment. Both carriers run on mock adapters by default (`Carriers:<Carrier>:UseMock` is `true`), so the project works without any carrier account. Failed shipments can be explained by an AI diagnostics service (see [AI diagnostics](#ai-diagnostics)).
 
 ## Tech Stack
 
@@ -34,7 +34,7 @@ Web / AppHost  ──>  Infrastructure  ──>  Application  ──>  Domain
 | `src/AppHost` | Aspire host that runs PostgreSQL and the API together |
 | `src/ServiceDefaults` | Shared telemetry, health check and service discovery setup |
 | `src/Shared` | Resource names shared by the AppHost and the API |
-| `src/ShipmentDiagnostics` | Python (FastAPI) service that explains failed shipments and suggests a corrected request. Not yet called by the API |
+| `src/ShipmentDiagnostics` | Python (FastAPI) service that explains failed shipments and suggests a corrected request. Called by the API through `IShipmentDiagnosticsClient` |
 
 ### Carrier adapters
 
@@ -48,11 +48,11 @@ The real adapters (`Infrastructure/Carriers/Ups/`, `Infrastructure/Carriers/FedE
 - If the carrier answers with an error status and its body lists errors, the shipment fails with those errors (codes and messages as the carrier sent them) instead of throwing. For FedEx, the field details in `parameterList` are added to the message.
 - Only the first package's label and tracking number are returned for multi-package shipments.
 
-### AI diagnostics (in progress)
+### AI diagnostics
 
 When a carrier rejects a shipment, its error codes rarely say how to fix the request. A Python service reads a failed shipment, explains the failure in plain language and suggests a corrected request, using the carrier's documentation. The design is recorded in [ADR 0003](docs/decisions/0003-ai-failure-diagnostics.md).
 
-**Status:** the Python service (`src/ShipmentDiagnostics`, `POST /diagnoses`) is built and tested. The .NET endpoint, the `IShipmentDiagnosticsClient` and the AppHost wiring are not built yet.
+The AppHost runs the Python service (`src/ShipmentDiagnostics`, `POST /diagnoses`) with `uv` and passes it the LLM settings from `.env`. The request and response bodies of `POST /diagnoses` are pinned by the JSON examples in `src/ShipmentDiagnostics/contract/`, which both the .NET and the Python tests check.
 
 ```
 POST /api/Shipments/{id}/diagnosis
@@ -66,6 +66,7 @@ POST /api/Shipments/{id}/diagnosis
 - The LLM provider is not fixed: the service talks to an internal `LlmClient` interface and the provider, model and key come from configuration. OpenAI is the first implementation.
 - Carrier documentation is curated and stored in the repository, one folder per carrier (`src/ShipmentDiagnostics/carrier_docs/ups/`, `.../fedex/`). Only the docs of the shipment's carrier are used.
 - The suggested request is **returned, not submitted**. The user decides whether to send it to `POST /api/Shipments`.
+- The API does not retry a diagnosis and waits up to 100 seconds for it (the Python service already retries the LLM call). Results are not cached: each call runs the model again.
 
 Guardrails around the model:
 
@@ -124,7 +125,7 @@ cp .env.example .env
 
 The AppHost reads `.env` and passes these values to the API as environment variables. `.env` is git-ignored.
 
-The AI diagnostics service reads its LLM settings from the same `.env` file:
+The AI diagnostics service reads its LLM settings from the same `.env` file; the AppHost passes them on:
 
 | `.env` variable | Purpose |
 | --- | --- |
@@ -149,7 +150,7 @@ All shipment endpoints require a bearer token.
 | `POST` | `/api/Users/refresh` | Exchange a refresh token for a new access token |
 | `POST` | `/api/Shipments` | Create a shipment with the selected carrier |
 | `GET` | `/api/Shipments/{id}` | Get a shipment by ID |
-| `POST` | `/api/Shipments/{id}/diagnosis` | *Planned.* Explain why a failed shipment was rejected and suggest a corrected request |
+| `POST` | `/api/Shipments/{id}/diagnosis` | Explain why a failed shipment was rejected and suggest a corrected request |
 
 ### Create a shipment
 
@@ -207,7 +208,7 @@ Responses:
 
 Users can only read the shipments they created. Administrators can read all shipments.
 
-### Diagnose a failed shipment (planned)
+### Diagnose a failed shipment
 
 ```http
 POST /api/Shipments/{id}/diagnosis
@@ -216,7 +217,7 @@ Authorization: Bearer <token>
 
 ```json
 {
-  "explanation": "FedEx rejected the shipment because the recipient phone number is missing. FedEx requires a phone number for the recipient on every shipment.",
+  "explanation": "FedEx needs a phone number for the recipient, and this shipment has none. Add the recipient's phone number and send it again.",
   "suggestedRequest": {
     "carrier": 2,
     "shipFrom": { "...": "unchanged" },
@@ -285,7 +286,7 @@ uv run python -m evals --live     # live evals against the configured model: cos
 To run the service on its own:
 
 ```bash
-LLM_PROVIDER=openai LLM_MODEL=<model> LLM_API_KEY=<key> uv run uvicorn shipment_diagnostics.app:create_app --factory
+LLM_PROVIDER=openai LLM_MODEL=<model> LLM_API_KEY=<key> uv run uvicorn shipment_diagnostics.main:app
 ```
 
 ### Design decisions
@@ -294,7 +295,7 @@ Decisions are recorded in [`docs/decisions`](docs/decisions):
 
 - [0001 Carrier account credentials](docs/decisions/0001-carrier-account-credentials.md): accepted. Users connect their own carrier account once (bring your own account). Not built yet.
 - [0002 Idempotency key](docs/decisions/0002-use-of-idempotency-key.md): proposed and still open. Retrying a failed shipment request safely is not implemented yet.
-- [0003 AI diagnostics for failed shipments](docs/decisions/0003-ai-failure-diagnostics.md): accepted. A Python service explains failed shipments and suggests a corrected request. The Python service is built; the API endpoint is not.
+- [0003 AI diagnostics for failed shipments](docs/decisions/0003-ai-failure-diagnostics.md): accepted. A Python service explains failed shipments and suggests a corrected request. Built: the API calls the service through `POST /api/Shipments/{id}/diagnosis`.
 
 ### Licensing note
 

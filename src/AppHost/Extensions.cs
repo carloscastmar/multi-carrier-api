@@ -23,6 +23,24 @@ internal static class AspireExtensions
     };
 
     public static IResourceBuilder<T> WithCarrierCredentials<T>(this IResourceBuilder<T> builder, string envFilePath)
+        where T : IResourceWithEnvironment =>
+        builder.WithEnvFileValues(envFilePath, CarrierCredentialKeys);
+
+    private static readonly Dictionary<string, string> LlmSettingKeys = new()
+    {
+        ["LLM_PROVIDER"] = "LLM_PROVIDER",
+        ["LLM_MODEL"] = "LLM_MODEL",
+        ["LLM_API_KEY"] = "LLM_API_KEY",
+    };
+
+    public static IResourceBuilder<T> WithLlmSettings<T>(this IResourceBuilder<T> builder, string envFilePath)
+        where T : IResourceWithEnvironment =>
+        builder.WithEnvFileValues(envFilePath, LlmSettingKeys);
+
+    private static IResourceBuilder<T> WithEnvFileValues<T>(
+        this IResourceBuilder<T> builder,
+        string envFilePath,
+        IReadOnlyDictionary<string, string> keys)
         where T : IResourceWithEnvironment
     {
         if (!File.Exists(envFilePath))
@@ -41,9 +59,9 @@ internal static class AspireExtensions
             var key = line[..separator].Trim();
             var value = line[(separator + 1)..].Trim().Trim('"');
 
-            if (CarrierCredentialKeys.TryGetValue(key, out var configurationKey) && value.Length > 0)
+            if (keys.TryGetValue(key, out var environmentKey) && value.Length > 0)
             {
-                builder.WithEnvironment(configurationKey, value);
+                builder.WithEnvironment(environmentKey, value);
             }
         }
 

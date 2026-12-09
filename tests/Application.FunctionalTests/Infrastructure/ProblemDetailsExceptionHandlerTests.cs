@@ -33,4 +33,17 @@ public class ProblemDetailsExceptionHandlerTests
         errors.GetProperty("ShipTo.City").EnumerateArray().Select(e => e.GetString())
             .ShouldBe(["City is required.", "City is too long."]);
     }
+
+    [Test]
+    public async Task ShouldReturnServiceUnavailableWhenDiagnosticsAreDown()
+    {
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+
+        var handled = await new ProblemDetailsExceptionHandler().TryHandleAsync(
+            context, new ShipmentDiagnosticsUnavailableException("down"), CancellationToken.None);
+
+        handled.ShouldBeTrue();
+        context.Response.StatusCode.ShouldBe(StatusCodes.Status503ServiceUnavailable);
+    }
 }

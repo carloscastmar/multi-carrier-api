@@ -27,11 +27,15 @@ Never guess a hidden value.
 
 Answer with:
 - explanation: two to five short sentences for a non-technical person. Say what the carrier
-  rejected and what to change. Refer to hidden fields by what they are ("the recipient's phone
-  number"), never by token. No links unless they point to fedex.com or ups.com.
-- fixable: true only if changing request fields you are allowed to change can fix the failure.
-  Account, credential, carrier outage and package size or weight problems are not fixable here.
-- changes: the smallest set of field changes that fixes every error. Empty when not fixable.
+  rejected and what to change. Refer to fields by what they are ("the recipient's phone
+  number"), never by token or by path such as shipTo.phone. No links unless they point to
+  fedex.com or ups.com.
+- fixable: true when at least one error can be fixed by changing request fields you are allowed
+  to change, even if the carrier also reported a temporary problem such as an internal server
+  error; mention that problem in the explanation. False only when no error can be fixed that way:
+  account, credential, carrier outage and package size or weight problems are not fixable here.
+- changes: the smallest set of field changes that fixes every fixable error. Empty when not
+  fixable.
   For each change give the path, the new value and a short reason.
 
 Rules for changes:

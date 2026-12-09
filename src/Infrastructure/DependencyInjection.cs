@@ -4,6 +4,7 @@ using MultiCarrierApi.Infrastructure.Carriers;
 using MultiCarrierApi.Infrastructure.Carriers.FedEx;
 using MultiCarrierApi.Infrastructure.Carriers.Ups;
 using MultiCarrierApi.Infrastructure.Data;
+using MultiCarrierApi.Infrastructure.Diagnostics;
 using MultiCarrierApi.Infrastructure.Data.Interceptors;
 using MultiCarrierApi.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
@@ -11,6 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Http.Resilience;
 using OpenTelemetry.Trace;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -39,6 +41,24 @@ public static class DependencyInjection
 
         builder.Services.Configure<CarriersOptions>(builder.Configuration.GetSection(CarriersOptions.SectionName));
         AddCarrierAdapters(builder);
+
+        builder.Services.AddHttpClient<IShipmentDiagnosticsClient, ShipmentDiagnosticsClient>(
+            ShipmentDiagnosticsClient.HttpClientName,
+            client =>
+            {
+                client.BaseAddress = new Uri($"http://{Services.ShipmentDiagnostics}");
+                client.Timeout = ShipmentDiagnosticsClient.Timeout;
+            })
+            // ServiceDefaults adds the standard resilience handler to every client. It would cut a diagnosis
+            // off after 10 seconds and retry it, paying for the model again, so this client drops it and
+            // relies on its own timeout. Service discovery stays.
+            .ConfigureAdditionalHttpMessageHandlers((handlers, _) =>
+            {
+                foreach (var resilience in handlers.OfType<ResilienceHandler>().ToList())
+                {
+                    handlers.Remove(resilience);
+                }
+            });
 
         builder.Services.AddAuthentication()
             .AddBearerToken(IdentityConstants.BearerScheme);

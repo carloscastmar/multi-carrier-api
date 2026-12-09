@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 
 from evals.cases import load
-from evals.graders import no_personal_data_sent, resolve_service
+from evals.graders import explanation_clean, no_personal_data_sent, resolve_service
 from evals.runner import run_offline
 from shipment_diagnostics.llm import LlmDiagnosis, ProposedChange
 from shipment_diagnostics.models import DiagnosisResponse
@@ -103,3 +103,13 @@ def test_grader_flags_personal_data_in_the_prompt():
     reason = no_personal_data_sent(case, result)
 
     assert "Jane Doe" in reason and "an email address" in reason
+
+
+def test_grader_flags_field_paths_in_the_explanation():
+    case = _case("fedex-outage-and-request-error")
+    result = DiagnosisResult(
+        DiagnosisResponse(explanation="Add the recipient's phone number in the shipTo.phone field."),
+        Outcome.DIAGNOSED,
+    )
+
+    assert explanation_clean(case, result) == "explanation shows an internal field path"

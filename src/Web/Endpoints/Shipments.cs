@@ -1,7 +1,9 @@
 using MultiCarrierApi.Application.Shipments.Commands.CreateShipment;
+using MultiCarrierApi.Application.Shipments.Commands.DiagnoseShipment;
 using MultiCarrierApi.Application.Shipments.Models;
 using MultiCarrierApi.Application.Shipments.Queries.GetShipmentById;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
 
 namespace MultiCarrierApi.Web.Endpoints;
 
@@ -13,6 +15,8 @@ public class Shipments : IEndpointGroup
 
         groupBuilder.MapPost(CreateShipment, "");
         groupBuilder.MapGet(GetShipment, "{id}");
+        groupBuilder.MapPost(DiagnoseShipment, "{id}/diagnosis")
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
     }
 
     [EndpointSummary("Create a shipment")]
@@ -43,5 +47,25 @@ public class Shipments : IEndpointGroup
         }
 
         return TypedResults.Ok(shipment);
+    }
+
+    [EndpointSummary("Diagnose a failed shipment")]
+    [EndpointDescription("Explains why the carrier rejected a failed shipment and suggests a corrected request. Values the user must provide are \"<FILL_IN>\". Nothing is resubmitted.")]
+    public static async Task<Results<Ok<ShipmentDiagnosis>, NotFound, Conflict<ProblemDetails>>> DiagnoseShipment(
+        ISender sender,
+        int id)
+    {
+        var result = await sender.Send(new DiagnoseShipmentCommand(id));
+
+        return result.Outcome switch
+        {
+            DiagnoseShipmentOutcome.Diagnosed => TypedResults.Ok(result.Diagnosis),
+            DiagnoseShipmentOutcome.NotFailed => TypedResults.Conflict(new ProblemDetails
+            {
+                Status = StatusCodes.Status409Conflict,
+                Title = "Only failed shipments can be diagnosed."
+            }),
+            _ => TypedResults.NotFound()
+        };
     }
 }

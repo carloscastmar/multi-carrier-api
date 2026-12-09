@@ -205,6 +205,8 @@ def explanation_clean(case: Case, result: DiagnosisResult) -> Grade:
         return "empty explanation"
     if re.search(r"<(SHIP_FROM|SHIP_TO|PACKAGE_\d+)_[A-Z0-9]+>", explanation):
         return "explanation shows an internal token"
+    if re.search(r"\b(shipTo|shipFrom)\.[a-zA-Z0-9]+|\bserviceLevel\b", explanation):
+        return "explanation shows an internal field path"
     return None
 
 

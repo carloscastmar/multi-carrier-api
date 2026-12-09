@@ -24,3 +24,5 @@ When a carrier rejects a shipment, the user gets the carrier's error codes and m
 - OpenAI is the first `LlmClient` implementation.
 - The model returns a list of field changes, not a whole request; the service applies them to the original request after checking them. Personal fields are tokenised before the prompt is built and may only be set to `<FILL_IN>`.
 - `suggestedRequest` is `null` when changing the request cannot fix the failure.
+- The API talks to the service over REST (JSON). gRPC was considered and rejected: the LLM call dominates latency, and protobuf's handling of nulls and enum zero values fits the existing JSON shapes poorly. Example bodies in `src/ShipmentDiagnostics/contract/` are tested on both sides to keep them in step.
+- The .NET client does not retry (the service retries the LLM call) and waits up to 100 seconds. Results are not cached.
