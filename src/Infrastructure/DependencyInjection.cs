@@ -46,7 +46,8 @@ public static class DependencyInjection
             ShipmentDiagnosticsClient.HttpClientName,
             client =>
             {
-                client.BaseAddress = new Uri($"http://{Services.ShipmentDiagnostics}");
+                // The AppHost serves the uvicorn app over HTTPS; https+http prefers it and falls back to HTTP.
+                client.BaseAddress = new Uri($"https+http://{Services.ShipmentDiagnostics}");
                 client.Timeout = ShipmentDiagnosticsClient.Timeout;
             })
             // ServiceDefaults adds the standard resilience handler to every client. It would cut a diagnosis

@@ -25,27 +25,31 @@ public class ShipmentDiagnosticsRegistrationTests
         handler.Calls.ShouldBe(1);
     }
 
-    [Test]
-    public async Task ShouldStillResolveTheServiceThroughServiceDiscovery()
+    // The AppHost runs the uvicorn app over HTTPS, so the API only gets an "https" endpoint.
+    // The "http" case is the fallback for hosts that only expose plain HTTP.
+    [TestCase("https", "https://localhost:5999")]
+    [TestCase("http", "http://localhost:5999")]
+    public async Task ShouldStillResolveTheServiceThroughServiceDiscovery(string endpointName, string address)
     {
         var handler = new CountingHandler(HttpStatusCode.ServiceUnavailable);
-        using var provider = BuildProvider(handler);
+        using var provider = BuildProvider(handler, endpointName, address);
 
         var client = provider.GetRequiredService<IShipmentDiagnosticsClient>();
 
         await Should.ThrowAsync<ShipmentDiagnosticsUnavailableException>(
             () => client.DiagnoseAsync(ShipmentDiagnosticsClientTests.ContractRequest(), CancellationToken.None));
-        handler.LastUri.ShouldBe(new Uri("http://localhost:5999/diagnoses"));
+        handler.LastUri.ShouldBe(new Uri($"{address}/diagnoses"));
     }
 
-    private static ServiceProvider BuildProvider(HttpMessageHandler primaryHandler)
+    private static ServiceProvider BuildProvider(
+        HttpMessageHandler primaryHandler, string endpointName = "http", string address = "http://localhost:5999")
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:multi-carrier-apiDb"] = "Host=localhost;Database=test",
             // What the AppHost's WithReference sets for the Web project.
-            [$"services:{Services.ShipmentDiagnostics}:http:0"] = "http://localhost:5999"
+            [$"services:{Services.ShipmentDiagnostics}:{endpointName}:0"] = address
         });
 
         // What AddServiceDefaults does for every HttpClient.
