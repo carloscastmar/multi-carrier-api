@@ -12,7 +12,9 @@ public class WebApiFactory(string connectionString) : WebApplicationFactory<Prog
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder
-            .UseSetting("ConnectionStrings:multi-carrier-apiDb", connectionString);
+            .UseSetting("ConnectionStrings:multi-carrier-apiDb", connectionString)
+            .UseSetting("Carriers:Ups:UseMock", "true")
+            .UseSetting("Carriers:FedEx:UseMock", "true");
 
         builder.ConfigureTestServices(services =>
         {
