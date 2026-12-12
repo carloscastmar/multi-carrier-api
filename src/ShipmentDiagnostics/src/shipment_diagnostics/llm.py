@@ -54,6 +54,11 @@ class LlmResult:
 class LlmUnavailableError(Exception):
     """The provider could not be reached or failed; the caller should answer 503."""
 
+    def __init__(self, reason: str, misconfigured: bool = False) -> None:
+        super().__init__(reason)
+        # True when the provider rejected our setup (key, access, model), which retrying will not fix.
+        self.misconfigured = misconfigured
+
 
 class LlmClient(Protocol):
     async def diagnose(self, instructions: str, data: str, cache_key: str) -> LlmResult: ...
@@ -78,6 +83,8 @@ class OpenAiLlmClient:
             )
         except (openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
             return LlmResult(diagnosis=None)
+        except (openai.AuthenticationError, openai.PermissionDeniedError, openai.NotFoundError) as error:
+            raise LlmUnavailableError(type(error).__name__, misconfigured=True) from error
         except openai.APIError as error:
             raise LlmUnavailableError(type(error).__name__) from error
 

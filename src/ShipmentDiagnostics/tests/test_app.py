@@ -1,9 +1,14 @@
+import asyncio
+import logging
+
+import httpx
+import openai
 import pytest
 from fastapi.testclient import TestClient
 
 from shipment_diagnostics.app import create_app
 from shipment_diagnostics.config import ConfigurationError, Settings
-from shipment_diagnostics.llm import LlmDiagnosis, LlmUnavailableError, ScriptedLlmClient
+from shipment_diagnostics.llm import LlmDiagnosis, LlmUnavailableError, OpenAiLlmClient, ScriptedLlmClient
 from shipment_diagnostics.service import DiagnosisService
 
 
@@ -43,6 +48,42 @@ def test_provider_failure_is_a_503(request_factory):
     response = client_for(fail).post("/diagnoses", json=body(request_factory))
 
     assert response.status_code == 503
+
+
+def test_provider_outage_is_logged_as_a_warning(request_factory, caplog):
+    def fail(_i, _d):
+        raise LlmUnavailableError("RateLimitError")
+
+    client_for(fail).post("/diagnoses", json=body(request_factory))
+
+    assert [record.levelno for record in caplog.records if "LLM provider" in record.message] == [logging.WARNING]
+
+
+def test_provider_misconfiguration_is_logged_as_an_error(request_factory, caplog):
+    def fail(_i, _d):
+        raise LlmUnavailableError("NotFoundError", misconfigured=True)
+
+    response = client_for(fail).post("/diagnoses", json=body(request_factory))
+
+    assert response.status_code == 503
+    assert [record.levelno for record in caplog.records if "LLM provider" in record.message] == [logging.ERROR]
+
+
+@pytest.mark.parametrize(
+    ("status", "misconfigured"), [(401, True), (403, True), (404, True), (429, False), (500, False)]
+)
+def test_openai_errors_are_classified(status, misconfigured):
+    llm = OpenAiLlmClient(api_key="k", model="m")
+    llm._client = openai.AsyncOpenAI(
+        api_key="k",
+        max_retries=0,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(status, json={}))),
+    )
+
+    with pytest.raises(LlmUnavailableError) as raised:
+        asyncio.run(llm.diagnose("instructions", "data", "key"))
+
+    assert raised.value.misconfigured is misconfigured
 
 
 def test_missing_configuration_fails_at_startup(monkeypatch):

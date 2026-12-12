@@ -24,7 +24,10 @@ def create_app(service: DiagnosisService | None = None) -> FastAPI:
         try:
             result = await service.diagnose(request)
         except LlmUnavailableError as error:
-            logger.warning("LLM provider unavailable: %s", error)
+            if error.misconfigured:
+                logger.error("LLM provider rejected the configuration (check LLM_MODEL and LLM_API_KEY): %s", error)
+            else:
+                logger.warning("LLM provider unavailable: %s", error)
             raise HTTPException(status_code=503, detail="The diagnostics model is unavailable.") from error
         return result.response
 
