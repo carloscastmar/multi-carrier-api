@@ -6,6 +6,83 @@ A .NET 10 Web API that creates shipments through a single endpoint across multip
 
 > **Status:** The real FedEx adapter has been tested against the FedEx sandbox. The real UPS adapter has only been tested against fake HTTP responses, not yet against the UPS test environment. Both carriers run on mock adapters by default (`Carriers:<Carrier>:UseMock` is `true`), so the project works without any carrier account. Failed shipments can be explained by an AI diagnostics service (see [AI diagnostics](#ai-diagnostics)).
 
+## Example: diagnosing a failed shipment
+
+Carrier errors often don't say how to fix the request. Here is a real case from the FedEx sandbox (personal details replaced with placeholders).
+
+**1. Create a shipment** with `POST /api/Shipments`, asking for FedEx Ground:
+
+```json
+{
+  "carrier": 2,
+  "shipFrom": {
+    "name": "Jane Doe",
+    "street1": "123 Example St",
+    "street2": null,
+    "city": "Chicago",
+    "state": "IL",
+    "postalCode": "60657",
+    "countryCode": "US",
+    "phone": "3125550100"
+  },
+  "shipTo": {
+    "name": "John Smith",
+    "street1": "456 Sample Ave",
+    "street2": null,
+    "city": "Chicago",
+    "state": "IL",
+    "postalCode": "60611",
+    "countryCode": "US",
+    "phone": "3125550101"
+  },
+  "packages": [
+    {
+      "weight": { "value": 15, "unit": 1 },
+      "dimensions": { "length": 10, "width": 5, "height": 4, "unit": 1 },
+      "description": "Test"
+    }
+  ],
+  "serviceLevel": "FEDEX_GROUND"
+}
+```
+
+**2. FedEx rejects it** (422). The shipment is stored as `Failed`:
+
+```json
+{
+  "succeeded": false,
+  "shipmentId": 4,
+  "carrier": 2,
+  "failureReason": "FedEx rejected the shipment.",
+  "errors": [
+    {
+      "code": "GROUND.SHIPPING.NOTAUTHORIZED",
+      "message": "Ground shipping is not authorized for this User.",
+      "field": null
+    }
+  ]
+}
+```
+
+**3. Ask for a diagnosis** with `POST /api/Shipments/4/diagnosis`:
+
+```json
+{
+  "explanation": "FedEx rejected this because your account is not authorized for Ground shipping. That is an account/carrier permission issue, so changing the address or package details will not fix it. If you want to retry with a different service, use an express option such as Priority Overnight. Otherwise, you'll need FedEx to enable Ground on the account.",
+  "suggestedRequest": {
+    "carrier": 2,
+    "shipFrom": { "...": "unchanged" },
+    "shipTo": { "...": "unchanged" },
+    "packages": [ "...unchanged" ],
+    "serviceLevel": "Priority Overnight"
+  }
+}
+```
+
+The service changed only `serviceLevel`. Everything else is the original request. (The real response returns the full request; it is shortened here.)
+
+**4. Review and resend.** The suggestion is never submitted automatically. Sending `suggestedRequest` to `POST /api/Shipments` created the shipment.
+
 ## Tech Stack
 
 - .NET 10, ASP.NET Core Minimal APIs
